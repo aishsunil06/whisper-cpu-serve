@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install the pinned serving stack
+        # The pins in requirements.txt are the versions the numbers in
+        # RESULTS.md were measured against and the versions the container
+        # installs, so CI tests what actually ships rather than whatever the
+        # ranges in pyproject.toml resolve to today.
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+          pip install -e . --no-deps
+
+      - name: Fast suite
+        # `-m 'not slow'` is already the default in pyproject.toml: the
+        # excluded tests load a real Whisper checkpoint and download a
+        # LibriSpeech clip, which does not belong on every push.
+        run: pytest -v
+
+  package:
+    # pyproject.toml carries looser ranges than requirements.txt. This checks
+    # they still resolve, so `pip install .` does not break for someone who
+    # installs the package rather than the pinned file.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependency ranges must resolve
+        run: |
+          pip install --dry-run \
+            --extra-index-url https://download.pytorch.org/whl/cpu \
+            ".[dev]"
+
+  # No image build here on purpose. The Dockerfile copies models/onnx-int8/,
+  # which is a build artifact and is gitignored, so a build from a clean
+  # checkout would have to run scripts/export_onnx.py first — a model download
+  # and a quantization pass. That belongs in a release workflow, not on every
+  # push, and a job that cannot pass is worse than no job.
